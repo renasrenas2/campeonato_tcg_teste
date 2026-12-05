@@ -1,0 +1,1957 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PokemonKlub Tournament Manager</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #EDE9E0;
+    --charcoal: #17161A;
+    --charcoal-2: #1F1E23;
+    --charcoal-3: #29282E;
+    --gold: #C2342C;
+    --gold-soft: #F2685B;
+    --line: #35333B;
+    --red: #B5453B;
+    --green: #4C8F63;
+    --on-accent: #FFF8F0; /* text on the accent color (buttons, selection) — constant across themes */
+    --muted: #ACA79F; /* secondary/label text — brighter than a typical dim gray for projector contrast */
+  }
+  /* Matched from events.pokemonklub.dk's actual computed styles: shadcn
+     "zinc" neutrals with Tailwind red-600/700 as the accent. */
+  html[data-theme="light"] {
+    --ink: #09090B;      /* zinc-950 */
+    --charcoal: #FAFAFA;  /* zinc-50, page background */
+    --charcoal-2: #FFFFFF; /* card surfaces */
+    --charcoal-3: #F4F4F5;  /* zinc-100, raised/highlighted surfaces */
+    --gold: #DC2626;         /* red-600 */
+    --gold-soft: #B91C1C;     /* red-700 — darker for legible text + hover-darken */
+    --line: #E4E4E7;           /* zinc-200 */
+    --red: #B91C1C;
+    --green: #15803D;
+    --muted: #52525B; /* zinc-600 — darker than a typical light gray for contrast on white */
+  }
+  * { -webkit-tap-highlight-color: transparent; }
+  html, body { background: var(--charcoal); color: var(--ink); transition: background 0.15s, color 0.15s; }
+  .text-muted { color: var(--muted); }
+  .font-display { font-family: 'Barlow Condensed', sans-serif; letter-spacing: 0.01em; }
+  .font-mono { font-family: 'JetBrains Mono', monospace; }
+  .font-body { font-family: 'Inter', sans-serif; }
+  .card { background: var(--charcoal-2); border: 1px solid var(--line); }
+  .card-raised { background: var(--charcoal-3); border: 1px solid var(--line); }
+  .gold-text { color: var(--gold-soft); }
+  .btn-gold {
+    background: var(--gold);
+    color: var(--on-accent);
+    font-family: 'Barlow Condensed', sans-serif;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .btn-gold:hover { background: var(--gold-soft); }
+  .btn-gold:disabled { background: #4a463a; color: #8a8580; cursor: not-allowed; }
+  .btn-ghost {
+    background: transparent;
+    border: 1px solid var(--line);
+    color: var(--ink);
+  }
+  .btn-ghost:hover { border-color: var(--gold); color: var(--gold-soft); }
+  .divider-tick {
+    background-image: repeating-linear-gradient(90deg, var(--line) 0, var(--line) 6px, transparent 6px, transparent 12px);
+    height: 1px;
+  }
+  input[type="text"], input[type="number"], select {
+    background: var(--charcoal);
+    border: 1px solid var(--line);
+    color: var(--ink);
+  }
+  input[type="text"]:focus, input[type="number"]:focus, select:focus {
+    outline: none;
+    border-color: var(--gold);
+  }
+  /* Timer panel follows the theme: dark panel/white digits in dark mode,
+     light panel/dark digits in light mode — same variables as everywhere else. */
+  .timer-panel { background: var(--charcoal-3); border-radius: 1.5rem; padding: 1.75rem 2.5rem; border: 1px solid var(--line); }
+  .timer-digits { color: var(--ink); }
+  .timer-glow { }
+  .pulse-red { animation: pulseRed 1.4s ease-in-out infinite; }
+  @keyframes pulseRed {
+    0%, 100% { box-shadow: 0 0 0 rgba(255,60,50,0); }
+    50% { box-shadow: 0 0 55px 8px rgba(255,60,50,0.5); }
+  }
+  ::selection { background: var(--gold); color: var(--on-accent); }
+  .focus-ring:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .theme-toggle {
+    width: 2.25rem; height: 2.25rem; border-radius: 9999px;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid var(--line); background: transparent; color: var(--ink);
+    font-size: 0.95rem; cursor: pointer; flex-shrink: 0;
+  }
+  .theme-toggle:hover { border-color: var(--gold); }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse-red { animation: none; }
+  }
+</style>
+</head>
+<body class="font-body min-h-screen">
+
+<div id="app" class="min-h-screen flex flex-col"></div>
+
+<script>
+/* =========================================================
+   CONSTANTS
+   ========================================================= */
+const STORAGE_KEY = 'rr_tournament_state_v1';
+const DIVISIONS = ['Junior', 'Senior', 'Master'];
+const AGE_COMBINE_THRESHOLD = 6; // per Play! Pokémon Tournament Rules Handbook 5.2.1 — divisions below this merge for Swiss pairing
+const TOP_CUT_OPTIONS = [0, 4, 8, 16, 32];
+// Play! Pokémon Tournament Rules Handbook 5.5.4.1 — Variant #3: TCG Single Day
+// (League Cup structure). This is the default the system follows automatically;
+// the organizer can still override rounds or top cut per pod/division (e.g. to
+// run League Challenge rules — pure Swiss, no cut — just set cut to "None").
+const CUP_STRUCTURE_TABLE = [
+  { max: 8, rounds: 3, cut: 0 },
+  { max: 12, rounds: 4, cut: 4 },
+  { max: 20, rounds: 5, cut: 4 },
+  { max: 32, rounds: 5, cut: 8 },
+  { max: 64, rounds: 6, cut: 8 },
+  { max: 128, rounds: 7, cut: 8 },
+  { max: 226, rounds: 8, cut: 8 },
+  { max: 409, rounds: 9, cut: 8 },
+];
+
+function cupStructureFor(n) {
+  if (n < 4) return { rounds: 3, cut: 0 };
+  for (const row of CUP_STRUCTURE_TABLE) if (n <= row.max) return row;
+  return { rounds: 10, cut: 8 };
+}
+
+function suggestedRounds(n) { return cupStructureFor(n).rounds; }
+function suggestedTopCut(n) { return cupStructureFor(n).cut; }
+
+/* =========================================================
+   STATE
+   ========================================================= */
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+// Earlier builds stored bracket rounds as { matches: [{id,a,b,winner}] }.
+// The current engine expects { pairings: [{id,p1,p2,bye,result}] }, matching
+// Swiss/Round Robin rounds. A tournament saved under the old shape would
+// otherwise crash on load — drop just that division's bracket (Swiss data,
+// players, and pods are untouched) so the organizer can re-pair the cut.
+function sanitizeLegacyBrackets(s) {
+  if (s && s.brackets) {
+    Object.keys(s.brackets).forEach(div => {
+      const b = s.brackets[div];
+      const isLegacyShape = b && Array.isArray(b.rounds) && b.rounds.some(r => r && Array.isArray(r.matches) && !Array.isArray(r.pairings));
+      if (isLegacyShape) delete s.brackets[div];
+    });
+  }
+  return s;
+}
+
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  catch (e) { console.error('Save failed', e); }
+}
+
+// Single source of truth for a fresh tournament's shape. Any saved state —
+// however old — gets merged ONTO this, so a field added in a later version
+// (like topCutRoundTimeMinutes) is never silently `undefined` for a
+// tournament saved before that field existed; it just gets its default.
+function defaultState() {
+  return {
+    setupDone: false,
+    format: 'roundrobin',      // 'roundrobin' | 'swiss'
+    name: '',
+    theme: 'dark',               // 'dark' | 'light'
+    numRounds: 4,               // round robin only
+    roundTimeMinutes: 30,        // round robin default; swiss switches this to 50 on format select
+    topCutRoundTimeMinutes: 60,   // swiss top cut only — best-of-three finals typically run longer
+    players: [],                 // { id, name, dropRound, division }  (division only meaningful for swiss)
+    rounds: [],                   // round robin only: { roundNumber, status, startTime, endTime, pairings }
+    pods: [],                      // swiss only: { key, label, divisions, playerIds, numRounds, rounds }
+    podConfigs: {},                 // setup-time overrides keyed by pod key: { numRounds }
+    divisionConfigs: {},             // setup-time overrides keyed by division: { topCutSize }
+    brackets: {},                     // swiss only, keyed by division: { size, seedIds, rounds, champion }
+    pendingRepair: false,              // true once a past result is corrected, until the current round is re-paired
+  };
+}
+
+function applyTheme() {
+  document.documentElement.setAttribute('data-theme', state.theme === 'light' ? 'light' : 'dark');
+}
+
+function toggleTheme() {
+  state.theme = state.theme === 'light' ? 'dark' : 'light';
+  saveState();
+  render();
+}
+
+function themeToggleHtml() {
+  const isLight = state.theme === 'light';
+  return `<button id="theme-toggle" class="theme-toggle focus-ring" title="${isLight ? 'Switch to dark mode' : 'Switch to light mode'}" aria-label="Toggle theme">${isLight ? '☾' : '☀'}</button>`;
+}
+
+function wireThemeToggle() {
+  const btn = document.getElementById('theme-toggle');
+  if (btn) btn.onclick = () => toggleTheme();
+}
+
+
+let state = Object.assign(defaultState(), sanitizeLegacyBrackets(loadState()) || {});
+
+function uid() { return Math.random().toString(36).slice(2, 10); }
+function playerById(id) { return state.players.find(p => p.id === id); }
+function playerName(id) { const p = playerById(id); return p ? p.name : '—'; }
+function pct(n) { return (n * 100).toFixed(2) + '%'; }
+
+/* =========================================================
+   STANDINGS (shared engine — used by both formats)
+   ========================================================= */
+
+function computeStandingsFor(playerIds, roundsList) {
+  const table = {};
+  playerIds.forEach(id => {
+    const p = playerById(id);
+    table[id] = {
+      id, name: p ? p.name : '—', division: p ? (p.division || null) : null, flight: 1,
+      dropRound: p ? (p.dropRound ?? null) : null,
+      points: 0, w: 0, l: 0, d: 0, byes: 0,
+      matches: 0, opponents: [],
+    };
+  });
+  roundsList.forEach(round => {
+    round.pairings.forEach(m => {
+      if (m.bye) {
+        const row = table[m.p1];
+        if (row) { row.points += 3; row.w += 1; row.byes += 1; row.matches += 1; }
+        return;
+      }
+      const r1 = table[m.p1], r2 = table[m.p2];
+      if (!r1 || !r2) return;
+      r1.matches += 1; r2.matches += 1;
+      r1.opponents.push(m.p2); r2.opponents.push(m.p1);
+      if (m.result === 'p1') { r1.points += 3; r1.w += 1; r2.l += 1; }
+      else if (m.result === 'p2') { r2.points += 3; r2.w += 1; r1.l += 1; }
+      else if (m.result === 'draw') { r1.points += 1; r2.points += 1; r1.d += 1; r2.d += 1; }
+    });
+  });
+
+  // Match win percentage per player, floored at 25% (standard resistance-calc floor)
+  const mwp = {};
+  Object.values(table).forEach(row => {
+    const p = row.matches > 0 ? (row.w + 0.5 * row.d) / row.matches : 0;
+    mwp[row.id] = Math.max(p, 0.25);
+  });
+
+  // Opponents' win % — average match-win% of each real opponent faced (byes excluded)
+  const owp = {};
+  Object.values(table).forEach(row => {
+    if (row.opponents.length === 0) { owp[row.id] = 0; return; }
+    const sum = row.opponents.reduce((acc, oid) => acc + (mwp[oid] ?? 0), 0);
+    owp[row.id] = sum / row.opponents.length;
+  });
+
+  // Opponents' opponents' win % — average OWP of each real opponent faced
+  Object.values(table).forEach(row => {
+    if (row.opponents.length === 0) { row.owp = 0; row.oowp = 0; return; }
+    row.owp = owp[row.id];
+    const sum = row.opponents.reduce((acc, oid) => acc + (owp[oid] ?? 0), 0);
+    row.oowp = sum / row.opponents.length;
+  });
+
+  return Object.values(table).sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    if (b.owp !== a.owp) return b.owp - a.owp;
+    if (b.oowp !== a.oowp) return b.oowp - a.oowp;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+/* =========================================================
+   ROUND ROBIN LOGIC (unchanged behavior)
+   ========================================================= */
+
+function getCompletedRounds() {
+  return state.rounds.filter(r => r.status === 'complete');
+}
+
+function computeStandings() {
+  return computeStandingsFor(state.players.map(p => p.id), getCompletedRounds());
+}
+
+function getPlayedPairs() {
+  const played = new Set();
+  state.rounds.forEach(round => {
+    round.pairings.forEach(m => {
+      if (!m.bye) played.add([m.p1, m.p2].sort().join('|'));
+    });
+  });
+  return played;
+}
+
+function pairNextRound() {
+  const standings = computeStandings();
+  const playedPairs = getPlayedPairs();
+  let pool = standings
+    .filter(s => s.dropRound == null)
+    .map(s => ({ id: s.id, name: s.name }));
+
+  // Round 1: everyone is tied at 0 points, so the standings sort falls back
+  // to alphabetical order — shuffle so the very first pairings aren't just
+  // "adjacent in the alphabet" every time.
+  if (state.rounds.length === 0) {
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+  }
+
+  const pairings = [];
+
+  if (pool.length % 2 === 1) {
+    const byeCounts = {};
+    state.players.forEach(p => {
+      byeCounts[p.id] = getCompletedRounds().reduce((acc, r) =>
+        acc + r.pairings.filter(m => m.bye && m.p1 === p.id).length, 0);
+    });
+    let byeIdx = pool.length - 1;
+    let minByes = Infinity;
+    for (let i = pool.length - 1; i >= 0; i--) {
+      if (byeCounts[pool[i].id] < minByes) { minByes = byeCounts[pool[i].id]; byeIdx = i; }
+    }
+    const byePlayer = pool.splice(byeIdx, 1)[0];
+    pairings.push({ id: uid(), p1: byePlayer.id, p2: null, bye: true, result: 'p1' });
+  }
+
+  const remaining = [...pool];
+  while (remaining.length > 0) {
+    const p1 = remaining.shift();
+    let matchIdx = remaining.findIndex(p2 => !playedPairs.has([p1.id, p2.id].sort().join('|')));
+    if (matchIdx === -1) matchIdx = 0;
+    const p2 = remaining.splice(matchIdx, 1)[0];
+    if (p2) {
+      pairings.push({ id: uid(), p1: p1.id, p2: p2.id, bye: false, result: null });
+      playedPairs.add([p1.id, p2.id].sort().join('|'));
+    }
+  }
+
+  state.rounds.push({
+    roundNumber: state.rounds.length + 1,
+    status: 'pairing', startTime: null, endTime: null, pairings,
+  });
+  saveState();
+  render();
+}
+
+function startCurrentRound() {
+  const round = state.rounds[state.rounds.length - 1];
+  round.status = 'active';
+  round.startTime = Date.now();
+  round.endTime = round.startTime + state.roundTimeMinutes * 60 * 1000;
+  saveState();
+  render();
+}
+
+function setResult(pairingId, result) {
+  const round = state.rounds[state.rounds.length - 1];
+  const m = round.pairings.find(p => p.id === pairingId);
+  if (!m) return;
+  m.result = result;
+  saveState();
+  render();
+}
+
+function allResultsIn(round) {
+  return round.pairings.every(m => m.bye || m.result);
+}
+
+function finishRound() {
+  const round = state.rounds[state.rounds.length - 1];
+  round.status = 'complete';
+  saveState();
+  render();
+}
+
+// Result correction: a misreported result from a completed round can be fixed
+// from the pairing screen. Since the round currently sitting in "pairing"
+// status was generated from the (now-wrong) standings, we flag it and let the
+// organizer explicitly re-pair rather than silently reshuffling anything.
+function correctRoundRobinResult(roundNumber, pairingId, result) {
+  const round = state.rounds.find(r => r.roundNumber === roundNumber && r.status === 'complete');
+  if (!round) return;
+  const m = round.pairings.find(p => p.id === pairingId);
+  if (!m || m.bye) return;
+  m.result = result;
+  const last = state.rounds[state.rounds.length - 1];
+  state.pendingRepair = !!(last && last.status === 'pairing');
+  saveState();
+  render();
+}
+
+function repairRoundRobinRound() {
+  const last = state.rounds[state.rounds.length - 1];
+  if (!last || last.status !== 'pairing') return;
+  state.rounds.pop();
+  state.pendingRepair = false;
+  pairNextRound();
+}
+
+/* =========================================================
+   SWISS LOGIC — divisions, pods, pairing engine, top cut
+   ========================================================= */
+
+// Divisions are grouped into pairing "pods" per the official age-combined-play
+// cascade (Handbook 5.2.1): check Juniors first — if under threshold, combine
+// with Seniors; if that combined group is still under threshold, fold in
+// Masters too. Otherwise, Seniors and Masters are checked against each other
+// independently. Standings and top cut always stay separate per division
+// even when pods are merged for pairing.
+function divisionPlayerCount(div) {
+  return state.players.filter(p => (DIVISIONS.includes(p.division) ? p.division : 'Master') === div).length;
+}
+
+function computePods(players) {
+  const byDivision = { Junior: [], Senior: [], Master: [] };
+  players.forEach(p => {
+    const div = DIVISIONS.includes(p.division) ? p.division : 'Master';
+    byDivision[div].push(p.id);
+  });
+  const jCount = byDivision.Junior.length;
+  const sCount = byDivision.Senior.length;
+  const mCount = byDivision.Master.length;
+
+  if (jCount > 0 && jCount < AGE_COMBINE_THRESHOLD) {
+    const jsIds = [...byDivision.Junior, ...byDivision.Senior];
+    const jsDivisions = sCount > 0 ? ['Junior', 'Senior'] : ['Junior'];
+    if (jsIds.length < AGE_COMBINE_THRESHOLD && mCount > 0) {
+      // Junior (+Senior) still too small even combined — fold in Masters too.
+      return [{
+        key: 'junior_senior_master', label: [...jsDivisions, 'Master'].join('/'),
+        divisions: [...jsDivisions, 'Master'], playerIds: [...jsIds, ...byDivision.Master],
+      }];
+    }
+    const pods = [{ key: 'junior_senior', label: jsDivisions.join('/'), divisions: jsDivisions, playerIds: jsIds }];
+    if (mCount > 0) pods.push({ key: 'master', label: 'Master', divisions: ['Master'], playerIds: byDivision.Master });
+    return pods;
+  }
+
+  const pods = [];
+  if (jCount > 0) pods.push({ key: 'junior', label: 'Junior', divisions: ['Junior'], playerIds: byDivision.Junior });
+  if (sCount > 0 && mCount > 0 && (sCount < AGE_COMBINE_THRESHOLD || mCount < AGE_COMBINE_THRESHOLD)) {
+    pods.push({
+      key: 'senior_master', label: 'Senior/Master', divisions: ['Senior', 'Master'],
+      playerIds: [...byDivision.Senior, ...byDivision.Master],
+    });
+  } else {
+    if (sCount > 0) pods.push({ key: 'senior', label: 'Senior', divisions: ['Senior'], playerIds: byDivision.Senior });
+    if (mCount > 0) pods.push({ key: 'master', label: 'Master', divisions: ['Master'], playerIds: byDivision.Master });
+  }
+  return pods;
+}
+
+function podCompletedRounds(pod) { return pod.rounds.filter(r => r.status === 'complete'); }
+function currentPodRound(pod) { return pod.rounds[pod.rounds.length - 1]; }
+function activePods() { return state.pods.filter(pod => podCompletedRounds(pod).length < pod.numRounds); }
+function computePodStandings(pod) { return computeStandingsFor(pod.playerIds, podCompletedRounds(pod)); }
+function divisionStandings(pod, division) { return computePodStandings(pod).filter(s => s.division === division); }
+function podForDivision(division) { return state.pods.find(pod => pod.divisions.includes(division)); }
+
+// Swiss pairing: prioritize (1) no rematch, (2) closest match points, via a
+// bounded backtracking search — falling back to a simple greedy pass if a
+// pod is large/late enough that the search budget runs out. This mirrors the
+// lexicographic weighting used by proper max-weight-matching Swiss engines,
+// without needing a full blossom-algorithm implementation.
+function backtrackPair(ids, playedPairs) {
+  const n = ids.length;
+  if (n === 0) return [];
+  const used = new Array(n).fill(false);
+  const result = [];
+  let steps = 0;
+  const STEP_BUDGET = 20000;
+
+  function tryPair(startIdx) {
+    steps++;
+    if (steps > STEP_BUDGET) return false;
+    let i = startIdx;
+    while (i < n && used[i]) i++;
+    if (i >= n) return true;
+
+    used[i] = true;
+    const candidates = [];
+    for (let j = i + 1; j < n; j++) if (!used[j]) candidates.push(j);
+    candidates.sort((a, b) => {
+      const aRematch = playedPairs.has([ids[i], ids[a]].sort().join('|')) ? 1 : 0;
+      const bRematch = playedPairs.has([ids[i], ids[b]].sort().join('|')) ? 1 : 0;
+      if (aRematch !== bRematch) return aRematch - bRematch;
+      return a - b;
+    });
+
+    for (const j of candidates) {
+      used[j] = true;
+      result.push([ids[i], ids[j]]);
+      if (tryPair(i + 1)) return true;
+      result.pop();
+      used[j] = false;
+      if (steps > STEP_BUDGET) break;
+    }
+    used[i] = false;
+    return false;
+  }
+
+  if (tryPair(0)) return result;
+  return greedyFallbackPair(ids, playedPairs);
+}
+
+function greedyFallbackPair(ids, playedPairs) {
+  const remaining = [...ids];
+  const result = [];
+  while (remaining.length > 0) {
+    const a = remaining.shift();
+    let idx = remaining.findIndex(b => !playedPairs.has([a, b].sort().join('|')));
+    if (idx === -1) idx = 0;
+    const b = remaining.splice(idx, 1)[0];
+    if (b !== undefined) result.push([a, b]);
+  }
+  return result;
+}
+
+function swissPairPod(pod) {
+  const standings = computePodStandings(pod).filter(s => s.dropRound == null);
+  const playedPairs = new Set();
+  pod.rounds.forEach(r => r.pairings.forEach(m => { if (!m.bye) playedPairs.add([m.p1, m.p2].sort().join('|')); }));
+
+  let pool = standings.map(s => ({ id: s.id, points: s.points }));
+  const pairings = [];
+
+  if (pool.length % 2 === 1) {
+    const byeCounts = {};
+    pod.playerIds.forEach(id => {
+      byeCounts[id] = pod.rounds.reduce((acc, r) => acc + r.pairings.filter(m => m.bye && m.p1 === id).length, 0);
+    });
+    let byeIdx = pool.length - 1;
+    let minByes = Infinity;
+    for (let i = pool.length - 1; i >= 0; i--) {
+      if (byeCounts[pool[i].id] < minByes) { minByes = byeCounts[pool[i].id]; byeIdx = i; }
+    }
+    const byePlayer = pool.splice(byeIdx, 1)[0];
+    pairings.push({ id: uid(), p1: byePlayer.id, p2: null, bye: true, result: 'p1' });
+  }
+
+  pool.sort((a, b) => b.points - a.points);
+  const paired = backtrackPair(pool.map(c => c.id), playedPairs);
+  paired.forEach(([a, b]) => pairings.push({ id: uid(), p1: a, p2: b, bye: false, result: null }));
+
+  return pairings;
+}
+
+function pairNextSwissRound() {
+  activePods().forEach(pod => {
+    const pairings = swissPairPod(pod);
+    pod.rounds.push({ roundNumber: pod.rounds.length + 1, status: 'pairing', startTime: null, endTime: null, pairings });
+  });
+  saveState();
+  render();
+}
+
+function startSwissRound() {
+  const now = Date.now();
+  const endTime = now + state.roundTimeMinutes * 60 * 1000;
+  activePods().forEach(pod => {
+    const round = currentPodRound(pod);
+    if (round && round.status === 'pairing') {
+      round.status = 'active'; round.startTime = now; round.endTime = endTime;
+    }
+  });
+  saveState();
+  render();
+}
+
+function setSwissResult(podKey, pairingId, result) {
+  const pod = state.pods.find(p => p.key === podKey);
+  if (!pod) return;
+  const round = currentPodRound(pod);
+  const m = round.pairings.find(p => p.id === pairingId);
+  if (!m) return;
+  m.result = result;
+  saveState();
+  render();
+}
+
+function allSwissRoundsReady() {
+  return activePods().every(pod => {
+    const round = currentPodRound(pod);
+    return round && round.pairings.every(m => m.bye || m.result);
+  });
+}
+
+function finishSwissRound() {
+  activePods().forEach(pod => {
+    const round = currentPodRound(pod);
+    if (round) round.status = 'complete';
+  });
+  saveState();
+  render();
+}
+
+function correctSwissResult(podKey, roundNumber, pairingId, result) {
+  const pod = state.pods.find(p => p.key === podKey);
+  if (!pod) return;
+  const round = pod.rounds.find(r => r.roundNumber === roundNumber && r.status === 'complete');
+  if (!round) return;
+  const m = round.pairings.find(p => p.id === pairingId);
+  if (!m || m.bye) return;
+  m.result = result;
+  const last = pod.rounds[pod.rounds.length - 1];
+  state.pendingRepair = !!(last && last.status === 'pairing');
+  saveState();
+  render();
+}
+
+// Re-pairs every pod that's currently sitting in "pairing" status, using
+// fresh standings. Only pods not yet started are touched — a pod already
+// mid-round (players seated) is left alone.
+function repairSwissRound() {
+  activePods().forEach(pod => {
+    const last = pod.rounds[pod.rounds.length - 1];
+    if (last && last.status === 'pairing') pod.rounds.pop();
+  });
+  state.pendingRepair = false;
+  pairNextSwissRound();
+}
+
+function swissPhase() {
+  const active = activePods();
+  if (active.length === 0) return 'complete';
+  const round = currentPodRound(active[0]);
+  if (!round || round.status === 'complete') return 'between';
+  return round.status;
+}
+
+// Top cut — single elimination, standard bracket seeding (1 v N, 2 v N-1, ...)
+function seedOrder(size) {
+  if (size <= 1) return [1];
+  if (size === 2) return [1, 2];
+  const half = seedOrder(size / 2);
+  const result = [];
+  half.forEach(s => { result.push(s); result.push(size + 1 - s); });
+  return result;
+}
+
+function buildBracketRound(seedIds, roundNumber) {
+  const pairings = [];
+  for (let i = 0; i < seedIds.length; i += 2) {
+    const a = seedIds[i], b = seedIds[i + 1];
+    if (a && !b) pairings.push({ id: uid(), p1: a, p2: null, bye: true, result: 'p1' });
+    else if (b && !a) pairings.push({ id: uid(), p1: b, p2: null, bye: true, result: 'p1' });
+    else pairings.push({ id: uid(), p1: a, p2: b, bye: false, result: null });
+  }
+  return { roundNumber, status: 'pairing', startTime: null, endTime: null, pairings };
+}
+
+function buildBracket(seedIds, requestedSize) {
+  let bracketSize = 1;
+  while (bracketSize < seedIds.length) bracketSize *= 2;
+  const order = seedOrder(bracketSize);
+  const seeds = [...seedIds];
+  while (seeds.length < bracketSize) seeds.push(null);
+  const slots = order.map(seedIndex => seeds[seedIndex - 1] ?? null);
+  return { size: requestedSize, seedIds, rounds: [buildBracketRound(slots, 1)], champion: null };
+}
+
+// Every division whose pod has finished its Swiss rounds and has a top cut
+// configured (auto-suggested or overridden) above zero.
+function eligibleTopCutDivisions() {
+  const result = [];
+  state.pods.forEach(pod => {
+    if (podCompletedRounds(pod).length < pod.numRounds) return;
+    pod.divisions.forEach(div => {
+      const cut = state.divisionConfigs[div]?.topCutSize ?? suggestedTopCut(divisionPlayerCount(div));
+      if (cut > 0) result.push(div);
+    });
+  });
+  return result;
+}
+
+function bracketDivisionsInStatus(status) {
+  return eligibleTopCutDivisions().filter(div => {
+    const b = state.brackets[div];
+    if (!b || b.champion) return false;
+    const r = b.rounds[b.rounds.length - 1];
+    return r && r.status === status;
+  });
+}
+
+function getBracketPhase() {
+  if (bracketDivisionsInStatus('pairing').length > 0) return 'pairing';
+  if (bracketDivisionsInStatus('active').length > 0) return 'active';
+  return 'between';
+}
+
+function startTopCut(division) {
+  const pod = podForDivision(division);
+  if (!pod) return;
+  const size = state.divisionConfigs[division]?.topCutSize ?? suggestedTopCut(divisionPlayerCount(division));
+  if (!size) return;
+  const standings = divisionStandings(pod, division).filter(s => s.dropRound == null);
+  if (standings.length < 2) { alert('Not enough players for a top cut in this division.'); return; }
+  const seedIds = standings.slice(0, size).map(s => s.id);
+  state.brackets[division] = buildBracket(seedIds, size);
+  saveState();
+  render();
+}
+
+function startBracketRounds() {
+  const now = Date.now();
+  const endTime = now + state.topCutRoundTimeMinutes * 60 * 1000;
+  bracketDivisionsInStatus('pairing').forEach(div => {
+    const round = state.brackets[div].rounds[state.brackets[div].rounds.length - 1];
+    round.status = 'active';
+    round.startTime = now;
+    round.endTime = endTime;
+  });
+  saveState();
+  render();
+}
+
+function setBracketResult(division, pairingId, result) {
+  const bracket = state.brackets[division];
+  if (!bracket) return;
+  const round = bracket.rounds[bracket.rounds.length - 1];
+  const m = round.pairings.find(p => p.id === pairingId);
+  if (!m || m.bye) return;
+  m.result = result;
+  saveState();
+  render();
+}
+
+function allBracketResultsIn(round) {
+  return round.pairings.every(m => m.bye || m.result);
+}
+
+function finishBracketRounds() {
+  bracketDivisionsInStatus('active').forEach(div => {
+    const bracket = state.brackets[div];
+    const round = bracket.rounds[bracket.rounds.length - 1];
+    if (!allBracketResultsIn(round)) return;
+    round.status = 'complete';
+    if (round.pairings.length === 1) {
+      const m = round.pairings[0];
+      bracket.champion = m.bye ? m.p1 : (m.result === 'p1' ? m.p1 : m.p2);
+    }
+  });
+  saveState();
+  render();
+}
+
+function pairNextBracketRound(division) {
+  const bracket = state.brackets[division];
+  if (!bracket || bracket.champion) return;
+  const round = bracket.rounds[bracket.rounds.length - 1];
+  if (round.status !== 'complete') return;
+  const winners = round.pairings.map(m => m.bye ? m.p1 : (m.result === 'p1' ? m.p1 : m.p2));
+  bracket.rounds.push(buildBracketRound(winners, bracket.rounds.length + 1));
+  saveState();
+  render();
+}
+
+function bracketRoundLabel(matchCount) {
+  if (matchCount === 1) return 'Finals';
+  if (matchCount === 2) return 'Semifinals';
+  if (matchCount === 4) return 'Quarterfinals';
+  return `Top ${matchCount * 2}`;
+}
+
+// Per Handbook 5.5.7: eliminated competitors are ranked by their Swiss seed
+// within the round they were knocked out — highest seed takes the best
+// available placement in that group, rather than leaving ties unresolved.
+function bracketPlacements(bracket) {
+  if (!bracket.champion) return [];
+  const seedIndex = {};
+  bracket.seedIds.forEach((id, i) => { if (id) seedIndex[id] = i; });
+  const placements = [];
+  let nextPlace = 1;
+  for (let i = bracket.rounds.length - 1; i >= 0; i--) {
+    const round = bracket.rounds[i];
+    if (i === bracket.rounds.length - 1) {
+      const finalMatch = round.pairings[0];
+      const winner = finalMatch.bye ? finalMatch.p1 : (finalMatch.result === 'p1' ? finalMatch.p1 : finalMatch.p2);
+      placements.push({ id: winner, place: nextPlace++ });
+      if (!finalMatch.bye) {
+        const loser = finalMatch.p1 === winner ? finalMatch.p2 : finalMatch.p1;
+        placements.push({ id: loser, place: nextPlace++ });
+      }
+    } else {
+      const losers = round.pairings.filter(m => !m.bye).map(m => m.result === 'p1' ? m.p2 : m.p1);
+      losers.sort((a, b) => (seedIndex[a] ?? 999) - (seedIndex[b] ?? 999));
+      losers.forEach(id => placements.push({ id, place: nextPlace++ }));
+    }
+  }
+  return placements;
+}
+
+function topCutStandingsTable(rows) {
+  const body = rows.map(r => `
+    <tr class="border-b border-[var(--line)] last:border-0 ${r.place === 1 ? 'bg-[rgba(194,52,44,0.1)]' : ''}">
+      <td class="font-mono text-sm gold-text font-bold py-2.5 pl-4 w-14">${r.place}</td>
+      <td class="py-2.5 text-sm font-medium">${r.place === 1 ? '🏆 ' : ''}${r.name}</td>
+      <td class="font-mono text-xs text-muted text-right py-2.5 pr-4 whitespace-nowrap">${r.record}</td>
+    </tr>
+  `).join('');
+  return `
+    <div class="card rounded-lg overflow-hidden">
+      <table class="w-full">
+        <thead>
+          <tr class="border-b border-[var(--line)] text-[10px] uppercase tracking-wide text-muted">
+            <th class="text-left py-2.5 pl-4">Place</th>
+            <th class="text-left py-2.5">Player</th>
+            <th class="text-right py-2.5 pr-4">Swiss Record</th>
+          </tr>
+        </thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+// Combined final-placement view for a division that ran a top cut: bracket
+// results first (clearly its own section), then everyone who didn't make
+// the cut ranked by Swiss standing, numbered onward from the cut size.
+function finalStandingsWithTopCutHtml(div, bracket, swissStandings) {
+  const placements = bracketPlacements(bracket);
+  const recordById = {};
+  swissStandings.forEach(s => { recordById[s.id] = `${s.w}/${s.l}/${s.d} (${s.points})`; });
+  const cutRows = placements
+    .sort((a, b) => a.place - b.place)
+    .map(p => ({ place: p.place, name: playerName(p.id), record: recordById[p.id] || '—' }));
+  const cutIds = new Set(bracket.seedIds.filter(Boolean));
+  const remaining = swissStandings.filter(s => !cutIds.has(s.id));
+  return `
+    <div class="mb-2">
+      <div class="font-display text-xs uppercase tracking-wide gold-text mb-2">Top Cut — Top ${bracket.size}</div>
+      ${topCutStandingsTable(cutRows)}
+    </div>
+    ${remaining.length > 0 ? `
+      <div class="mt-5">
+        <div class="font-display text-xs uppercase tracking-wide text-muted mb-2">Swiss Standings</div>
+        ${standingsTable(remaining, { startRank: cutRows.length + 1 })}
+      </div>
+    ` : ''}
+  `;
+}
+
+/* =========================================================
+   SHARED ACTIONS
+   ========================================================= */
+
+function dropPlayer(playerId) {
+  const p = playerById(playerId);
+  if (!p || p.dropRound != null) return;
+  let roundsPlayed = 0;
+  let podOfPlayer = null;
+  if (state.format === 'swiss') {
+    podOfPlayer = state.pods.find(pod => pod.playerIds.includes(playerId));
+    roundsPlayed = podOfPlayer ? podCompletedRounds(podOfPlayer).length : 0;
+  } else {
+    roundsPlayed = getCompletedRounds().length;
+  }
+  if (!confirm(`Drop ${p.name} from the tournament? They will not be paired in future rounds.`)) return;
+  p.dropRound = roundsPlayed;
+  // If the pod/round this player was about to be paired into hasn't started
+  // yet, flag it for repair — same as a result correction — rather than
+  // leaving a dropped player sitting in an already-generated pairing.
+  if (state.format === 'swiss') {
+    if (podOfPlayer) {
+      const last = podOfPlayer.rounds[podOfPlayer.rounds.length - 1];
+      if (last && last.status === 'pairing') state.pendingRepair = true;
+    }
+  } else {
+    const last = state.rounds[state.rounds.length - 1];
+    if (last && last.status === 'pairing') state.pendingRepair = true;
+  }
+  saveState();
+  render();
+}
+
+function resetTournament() {
+  if (!confirm('This clears all players, pairings, and results. Continue?')) return;
+  const keepTheme = state.theme;
+  localStorage.removeItem(STORAGE_KEY);
+  state = defaultState();
+  state.theme = keepTheme;
+  render();
+}
+
+function restartTournament() {
+  if (!confirm('This clears all pairings and results and restarts from Round 0, but keeps your players and settings. Continue?')) return;
+  state.players.forEach(p => { p.dropRound = null; });
+  if (state.format === 'swiss') {
+    state.pods.forEach(pod => { pod.rounds = []; });
+    state.brackets = {};
+  } else {
+    state.rounds = [];
+  }
+  state.pendingRepair = false;
+  saveState();
+  render();
+}
+
+/* =========================================================
+   RENDER HELPERS
+   ========================================================= */
+
+function logoSvg(heightClass, primaryFill, strokeFill) {
+  return `<svg class="${heightClass} w-auto shrink-0" viewBox="0 0 369 74" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M67.68 57V15.764L85.1 15.504C88.324 15.4347 90.7507 16.1627 92.38 17.688C94.0093 19.1787 94.824 21.3973 94.824 24.344V32.768C94.824 35.5413 94.0093 37.7427 92.38 39.372C90.7507 40.9667 88.324 41.764 85.1 41.764H74.232V57H67.68ZM87.284 21.224H74.232V36.096H87.284C87.8387 36.096 88.116 35.8187 88.116 35.264V22.056C88.116 21.5013 87.8387 21.224 87.284 21.224ZM96.4092 32.612C96.4092 29.7347 97.1025 27.7067 98.4892 26.528C99.8759 25.3147 102.147 24.708 105.301 24.708H110.969C114.159 24.708 116.447 25.3147 117.833 26.528C119.22 27.7067 119.913 29.7347 119.913 32.612V49.564C119.913 52.4413 119.22 54.4867 117.833 55.7C116.447 56.8787 114.159 57.468 110.969 57.468H105.301C102.147 57.468 99.8759 56.8787 98.4892 55.7C97.1025 54.4867 96.4092 52.4413 96.4092 49.564V32.612ZM103.481 29.96C102.996 29.96 102.753 30.2027 102.753 30.688V51.488C102.753 51.9733 102.996 52.216 103.481 52.216H112.893C113.344 52.216 113.569 51.9733 113.569 51.488V30.688C113.569 30.2027 113.344 29.96 112.893 29.96H103.481ZM123.629 57V13.216H129.869V37.76H136.213C136.455 37.76 136.611 37.708 136.681 37.604C136.785 37.5 136.871 37.3267 136.941 37.084L140.633 25.176H146.769L143.805 34.952C143.389 36.3387 142.99 37.448 142.609 38.28C142.227 39.0773 141.742 39.7013 141.153 40.152C142.193 40.464 142.99 41.0707 143.545 41.972C144.099 42.8387 144.671 44.1387 145.261 45.872L149.213 57H142.817L138.137 43.74C138.067 43.4627 137.981 43.272 137.877 43.168C137.807 43.064 137.651 43.012 137.409 43.012H129.869V57H123.629ZM158.275 57.364C155.12 57.364 152.832 56.7573 151.411 55.544C150.024 54.3307 149.331 52.2853 149.331 49.408V32.3C149.331 29.4227 149.937 27.4467 151.151 26.372C152.364 25.2627 154.444 24.708 157.391 24.708H163.787C166.768 24.708 168.883 25.2627 170.131 26.372C171.413 27.4467 172.055 29.4227 172.055 32.3V44.728H155.675V51.384C155.675 51.8347 155.9 52.06 156.351 52.06H171.223V57.364H158.275ZM156.351 29.804C155.9 29.804 155.675 30.0467 155.675 30.532V40.152H165.763V30.532C165.763 30.0467 165.537 29.804 165.087 29.804H156.351ZM189.421 24.708C191.466 24.708 193.078 25.02 194.257 25.644C195.436 26.268 196.233 27.3253 196.649 28.816C197.273 26.0773 199.249 24.708 202.577 24.708H205.489C208.124 24.708 210.03 25.228 211.209 26.268C212.422 27.308 213.029 29.1453 213.029 31.78V57H206.737V30.532C206.737 30.0467 206.512 29.804 206.061 29.804H197.689C197.238 29.804 197.013 30.0467 197.013 30.532L196.961 30.74C196.996 31.0867 197.013 31.4333 197.013 31.78V57H190.669V30.532C190.669 30.0467 190.444 29.804 189.993 29.804H181.517C181.066 29.804 180.841 30.0467 180.841 30.532L180.945 57H174.601L174.549 25.176H180.165L180.633 28.4C181.326 25.9387 183.25 24.708 186.405 24.708H189.421ZM215.503 32.612C215.503 29.7347 216.197 27.7067 217.583 26.528C218.97 25.3147 221.241 24.708 224.395 24.708H230.063C233.253 24.708 235.541 25.3147 236.927 26.528C238.314 27.7067 239.007 29.7347 239.007 32.612V49.564C239.007 52.4413 238.314 54.4867 236.927 55.7C235.541 56.8787 233.253 57.468 230.063 57.468H224.395C221.241 57.468 218.97 56.8787 217.583 55.7C216.197 54.4867 215.503 52.4413 215.503 49.564V32.612ZM222.575 29.96C222.09 29.96 221.847 30.2027 221.847 30.688V51.488C221.847 51.9733 222.09 52.216 222.575 52.216H231.987C232.438 52.216 232.663 51.9733 232.663 51.488V30.688C232.663 30.2027 232.438 29.96 231.987 29.96H222.575ZM257.907 24.708C260.507 24.708 262.414 25.228 263.627 26.268C264.84 27.308 265.447 29.1453 265.447 31.78V57H259.155V30.532C259.155 30.0467 258.93 29.804 258.479 29.804H249.379C248.894 29.804 248.651 30.0467 248.651 30.532L248.703 57H242.463L242.359 25.176H247.975L248.443 28.4C249.136 25.9387 251.06 24.708 254.215 24.708H257.907Z" fill="${primaryFill}"/>
+    <path d="M269.208 57V13.216H275.448V37.76H281.792C282.035 37.76 282.191 37.708 282.26 37.604C282.364 37.5 282.451 37.3267 282.52 37.084L286.212 25.176H292.348L289.384 34.952C288.968 36.3387 288.57 37.448 288.188 38.28C287.807 39.0773 287.322 39.7013 286.732 40.152C287.772 40.464 288.57 41.0707 289.124 41.972C289.679 42.8387 290.251 44.1387 290.84 45.872L294.792 57H288.396L283.716 43.74C283.647 43.4627 283.56 43.272 283.456 43.168C283.387 43.064 283.231 43.012 282.988 43.012H275.448V57H269.208ZM295.95 57V13.216H302.294V57H295.95ZM313.753 57.468C311.119 57.468 309.195 56.9653 307.981 55.96C306.803 54.92 306.213 53.0827 306.213 50.448V25.176H312.505V51.644C312.505 52.1293 312.731 52.372 313.181 52.372H323.009L322.957 25.176H329.249L329.353 57H323.737L323.165 53.516C322.888 54.8333 322.281 55.8213 321.345 56.48C320.409 57.1387 319.109 57.468 317.445 57.468H313.753ZM333.478 57V13.216H339.77V28.192C340.463 25.8693 342.318 24.708 345.334 24.708H348.974C351.608 24.708 353.532 25.228 354.746 26.268C355.959 27.308 356.566 29.1453 356.566 31.78V49.876C356.566 52.684 355.924 54.6427 354.642 55.752C353.394 56.8267 351.279 57.3467 348.298 57.312L333.478 57ZM339.77 30.532V51.956L349.598 52.06C350.048 52.06 350.274 51.8173 350.274 51.332V30.532C350.274 30.0467 350.048 29.804 349.598 29.804H340.498C340.012 29.804 339.77 30.0467 339.77 30.532Z" fill="#BE1717"/>
+    <rect x="1" y="7" width="50" height="66" rx="5" stroke="${strokeFill}" stroke-width="2"/>
+    <rect x="7" y="1" width="51" height="66" rx="5" stroke="${strokeFill}" stroke-width="2"/>
+  </svg>`;
+}
+
+// Dark-theme logo (pokemonklub_logo_wide_dark.svg): light cream text/outline.
+// Light-theme logo (pokemonklub_logo_wide.svg): dark charcoal text/outline,
+// same "klub" red — colors confirmed directly from the real site's SVG.
+function brandedLogo(heightClass) {
+  return state.theme === 'light'
+    ? logoSvg(heightClass, '#3B2D2D', '#3B2D2D')
+    : logoSvg(heightClass, '#FFE7E7', '#FFE7E7');
+}
+
+function topBar(currentRoundLabel) {
+  return `
+    <div class="border-b border-[var(--line)] px-4 md:px-8 py-4 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        ${brandedLogo('h-7')}
+        <div class="min-w-0">
+          <div class="font-display text-[12px] tracking-[0.2em] uppercase gold-text mb-0.5 truncate">${state.name || 'Tournament Manager'}</div>
+          <div class="font-display text-2xl font-700 truncate">${currentRoundLabel}</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-3 shrink-0">
+        <div class="text-right hidden sm:block">
+          <div class="text-[11px] uppercase tracking-wide text-muted">Players</div>
+          <div class="font-mono text-sm">${state.players.length}</div>
+        </div>
+        ${themeToggleHtml()}
+        ${state.format === 'roundrobin' ? `<button id="rr-settings-btn" class="theme-toggle focus-ring" title="Change number of rounds" aria-label="Tournament settings">⚙</button>` : ''}
+        <button id="restart-btn" class="btn-ghost focus-ring rounded px-3 py-2 text-xs font-display tracking-wide">RESTART</button>
+        <button id="reset-btn" class="btn-ghost focus-ring rounded px-3 py-2 text-xs font-display tracking-wide">RESET</button>
+      </div>
+    </div>
+  `;
+}
+
+function wireTopBar() {
+  wireThemeToggle();
+  const resetBtn = document.getElementById('reset-btn');
+  if (resetBtn) resetBtn.onclick = () => resetTournament();
+  const restartBtn = document.getElementById('restart-btn');
+  if (restartBtn) restartBtn.onclick = () => restartTournament();
+  const rrSettingsBtn = document.getElementById('rr-settings-btn');
+  if (rrSettingsBtn) rrSettingsBtn.onclick = () => changeRoundRobinRounds();
+}
+
+// Lets the organizer change the total round count mid-tournament — e.g.
+// started as best-of-3 but the field turned out bigger than expected.
+// Won't allow dropping below rounds already played.
+function changeRoundRobinRounds() {
+  const played = getCompletedRounds().length;
+  const input = prompt(`This tournament is currently set to ${state.numRounds} rounds (${played} played so far). Enter the new total number of rounds:`, state.numRounds);
+  if (input === null) return;
+  const n = parseInt(input);
+  if (!n || n < 1) { alert('Please enter a valid number of rounds.'); return; }
+  if (n < played) { alert(`Can't set fewer than ${played} rounds — that many have already been played.`); return; }
+  state.numRounds = n;
+  saveState();
+  render();
+}
+
+function standingsTable(standings, opts) {
+  const { highlightTop = false, showDropAction = false, startRank = 1 } = opts || {};
+  const rows = standings.map((s, i) => `
+    <tr class="border-b border-[var(--line)] last:border-0 ${highlightTop && i === 0 ? 'bg-[rgba(194,52,44,0.1)]' : ''} ${s.dropRound != null ? 'opacity-50' : ''}">
+      <td class="font-mono text-sm text-muted py-2.5 pl-4 w-10">${startRank + i}</td>
+      <td class="py-2.5 text-sm font-medium whitespace-nowrap">${s.name}</td>
+      <td class="font-mono text-sm text-center py-2.5">${s.flight}</td>
+      <td class="font-mono text-sm text-center py-2.5">${s.dropRound != null ? s.dropRound : ''}</td>
+      <td class="font-mono text-sm text-center py-2.5 whitespace-nowrap">${s.w}/${s.l}/${s.d} (${s.points})</td>
+      <td class="font-mono text-sm text-center py-2.5 gold-text font-bold">${s.points}</td>
+      <td class="font-mono text-xs text-center py-2.5">${pct(s.owp)}</td>
+      <td class="font-mono text-xs text-center py-2.5 pr-4">${pct(s.oowp)}</td>
+      ${showDropAction ? `<td class="text-center py-2.5 pr-4">
+        ${s.dropRound != null ? '' : `<button data-drop="${s.id}" class="btn-ghost focus-ring rounded px-2 py-1 text-[11px] font-display tracking-wide">DROP</button>`}
+      </td>` : ''}
+    </tr>
+  `).join('');
+  return `
+    <div class="card rounded-lg overflow-x-auto">
+      <table class="w-full min-w-[720px]">
+        <thead>
+          <tr class="border-b border-[var(--line)] text-[10px] uppercase tracking-wide text-muted">
+            <th class="text-left py-2.5 pl-4">Standing</th>
+            <th class="text-left py-2.5">Name</th>
+            <th class="text-center py-2.5">Flight</th>
+            <th class="text-center py-2.5">Drop<br>Round</th>
+            <th class="text-center py-2.5">Match<br>Record</th>
+            <th class="text-center py-2.5">Match<br>Points</th>
+            <th class="text-center py-2.5">Opponents'<br>Win %</th>
+            <th class="text-center py-2.5 pr-4">Opponents'<br>Opponents'<br>Win %</th>
+            ${showDropAction ? '<th class="pr-4"></th>' : ''}
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+function updateTimerDisplay(round) {
+  const el = document.getElementById('timer');
+  if (!el) { clearInterval(timerInterval); return; }
+  const remainingMs = round.endTime - Date.now();
+  const isOver = remainingMs <= 0;
+  const abs = Math.abs(remainingMs);
+  const mins = Math.floor(abs / 60000);
+  const secs = Math.floor((abs % 60000) / 1000);
+  el.textContent = `${isOver ? '-' : ''}${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const panel = document.getElementById('timer-panel');
+  if (panel) panel.classList.toggle('pulse-red', isOver);
+}
+
+/* =========================================================
+   RESULT CORRECTION — shared UI for both formats
+   ========================================================= */
+
+// Per Handbook 5.3.1.1: a round's results lock once the *second* subsequent
+// round has been paired (round 1 can't be touched once round 3 is paired).
+// So only the round immediately before the one currently being paired stays editable.
+function editableCompletedRounds(completedRounds, currentRoundNumber) {
+  return completedRounds.filter(r => r.roundNumber >= currentRoundNumber - 1);
+}
+
+function repairBannerHtml(buttonId, label) {
+  if (!state.pendingRepair) return '';
+  return `
+    <div class="card-raised rounded-lg p-4 mb-6 flex items-center justify-between gap-4 flex-wrap">
+      <div class="text-sm text-[color:var(--ink)]">A result was corrected — these pairings were generated before the fix.</div>
+      <button id="${buttonId}" class="btn-gold focus-ring rounded px-4 py-2 text-xs font-display tracking-wide whitespace-nowrap">${label}</button>
+    </div>
+  `;
+}
+
+// scopeKey is 'rr' for round robin, or a pod's key for swiss — lets one
+// wiring function dispatch corrections to the right handler.
+function correctionPanelHtml(completedRounds, scopeKey) {
+  if (completedRounds.length === 0) return '';
+  return `
+    <details class="card rounded-lg mb-6">
+      <summary class="px-4 py-3 cursor-pointer font-display text-xs uppercase tracking-wide text-muted select-none">Fix a previous result</summary>
+      <div class="px-4 pb-4 space-y-4">
+        ${completedRounds.map(r => `
+          <div>
+            <div class="font-mono text-[11px] text-muted mb-2">ROUND ${r.roundNumber}</div>
+            <div class="space-y-2">
+              ${r.pairings.filter(m => !m.bye).map(m => `
+                <div class="flex items-center gap-3 flex-wrap">
+                  <div class="text-xs flex-1 min-w-[160px]">${playerName(m.p1)} <span class="text-muted">vs</span> ${playerName(m.p2)}</div>
+                  <div class="flex gap-1.5">
+                    <button data-correct="${scopeKey}::${r.roundNumber}::${m.id}::p1" class="${m.result === 'p1' ? 'btn-gold' : 'btn-ghost'} focus-ring rounded px-2 py-1 text-[11px] font-display tracking-wide">P1</button>
+                    <button data-correct="${scopeKey}::${r.roundNumber}::${m.id}::draw" class="${m.result === 'draw' ? 'btn-gold' : 'btn-ghost'} focus-ring rounded px-2 py-1 text-[11px] font-display tracking-wide">TIE</button>
+                    <button data-correct="${scopeKey}::${r.roundNumber}::${m.id}::p2" class="${m.result === 'p2' ? 'btn-gold' : 'btn-ghost'} focus-ring rounded px-2 py-1 text-[11px] font-display tracking-wide">P2</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </details>
+  `;
+}
+
+function wireCorrectionButtons() {
+  document.querySelectorAll('[data-correct]').forEach(btn => {
+    btn.onclick = () => {
+      const [scope, rn, pid, val] = btn.getAttribute('data-correct').split('::');
+      if (scope === 'rr') correctRoundRobinResult(parseInt(rn), pid, val);
+      else correctSwissResult(scope, parseInt(rn), pid, val);
+    };
+  });
+}
+
+// Lets the organizer drop a player right from the pairing screen — e.g. a
+// player says they need to leave just after "pair next round" was clicked.
+// Dropping here flags pendingRepair the same way a result correction does,
+// so the pairings can be regenerated without the dropped player.
+function dropPlayerPanelHtml(playerIds) {
+  const active = playerIds.map(playerById).filter(p => p && !p.dropRound);
+  if (active.length === 0) return '';
+  return `
+    <details class="card rounded-lg mb-6">
+      <summary class="px-4 py-3 cursor-pointer font-display text-xs uppercase tracking-wide text-muted select-none">Drop a player</summary>
+      <div class="px-4 pb-4 flex flex-wrap gap-2">
+        ${active.map(p => `<button data-drop-player="${p.id}" class="btn-ghost focus-ring rounded px-3 py-1.5 text-xs font-display tracking-wide">${p.name} ✕</button>`).join('')}
+      </div>
+    </details>
+  `;
+}
+
+function wireDropPlayerButtons() {
+  document.querySelectorAll('[data-drop-player]').forEach(btn => {
+    btn.onclick = () => dropPlayer(btn.getAttribute('data-drop-player'));
+  });
+}
+
+/* =========================================================
+   SETUP SCREEN
+   ========================================================= */
+
+function renderSetup() {
+  const app = document.getElementById('app');
+  const scrollY = window.scrollY;
+  const prevPlayerList = document.getElementById('player-list');
+  const playerListScrollTop = prevPlayerList ? prevPlayerList.scrollTop : 0;
+  const playerRows = state.players.map((p, i) => `
+    <div class="flex items-center gap-2" data-player-row="${p.id}">
+      <div class="font-mono text-sm text-muted w-6 text-right">${String(i + 1).padStart(2, '0')}</div>
+      <input type="text" value="${p.name.replace(/"/g, '&quot;')}" data-player-input="${p.id}"
+        placeholder="Player name" class="focus-ring flex-1 rounded px-3 py-2 text-sm font-body" />
+      ${state.format === 'swiss' ? `
+        <select data-player-division="${p.id}" class="focus-ring rounded px-2 py-2 text-xs font-body w-28 shrink-0">
+          ${DIVISIONS.map(d => `<option value="${d}" ${p.division === d ? 'selected' : ''}>${d}</option>`).join('')}
+        </select>
+      ` : ''}
+      <button data-remove-player="${p.id}" class="btn-ghost focus-ring rounded px-2 py-2 text-xs">✕</button>
+    </div>
+  `).join('');
+
+  let podsPreviewHtml = '';
+  if (state.format === 'swiss') {
+    const pods = computePods(state.players);
+    podsPreviewHtml = `
+      <div class="card rounded-lg p-5 mb-6">
+        <label class="block text-xs uppercase tracking-wide text-muted mb-3">Divisions &amp; Pods</label>
+        <p class="text-muted text-xs mb-3">Rounds and top cut follow the official League Cup structure automatically. Click <span class="gold-text">⚙</span> to override any of it — set top cut to "None" to run League Challenge rules instead.</p>
+        ${pods.length === 0
+          ? '<p class="text-muted text-sm">Add players and assign divisions to see pods.</p>'
+          : pods.map(pod => {
+            const suggestedRoundsForPod = suggestedRounds(pod.playerIds.length);
+            const roundsValue = state.podConfigs[pod.key]?.numRounds ?? suggestedRoundsForPod;
+            return `
+            <div class="pb-3 mb-3 border-b border-[var(--line)] last:border-0 last:mb-0 last:pb-0">
+              <div class="flex items-center gap-3 mb-2">
+                <div class="flex-1">
+                  <div class="text-sm font-medium">${pod.label} Pod</div>
+                  <div class="text-xs text-muted">${pod.playerIds.length} players</div>
+                </div>
+                <div class="font-mono text-sm gold-text">${roundsValue} rounds</div>
+                <details class="shrink-0">
+                  <summary class="btn-ghost focus-ring rounded px-2 py-1.5 text-xs cursor-pointer list-none">⚙</summary>
+                  <div class="mt-2 w-28">
+                    <label class="block text-[10px] uppercase text-muted mb-1">Rounds</label>
+                    <input type="number" min="1" max="20" data-pod-rounds="${pod.key}"
+                      value="${roundsValue}"
+                      class="focus-ring w-full rounded px-2 py-1.5 text-sm font-mono" />
+                  </div>
+                </details>
+              </div>
+              ${pod.divisions.map(div => {
+                const divCount = divisionPlayerCount(div);
+                const cutValue = state.divisionConfigs[div]?.topCutSize ?? suggestedTopCut(divCount);
+                return `
+                <div class="flex items-center justify-between py-1 pl-1 gap-3">
+                  <div class="text-xs text-muted">${div} top cut</div>
+                  <div class="flex items-center gap-2">
+                    <div class="font-mono text-xs gold-text">${cutValue === 0 ? 'None' : 'Top ' + cutValue}</div>
+                    <details>
+                      <summary class="btn-ghost focus-ring rounded px-2 py-1 text-xs cursor-pointer list-none">⚙</summary>
+                      <select data-division-topcut="${div}" class="focus-ring rounded px-2 py-1 text-xs mt-1">
+                        ${TOP_CUT_OPTIONS.map(n => `<option value="${n}" ${cutValue === n ? 'selected' : ''}>${n === 0 ? 'None' : 'Top ' + n}</option>`).join('')}
+                      </select>
+                    </details>
+                  </div>
+                </div>
+              `;
+              }).join('')}
+            </div>
+          `;
+          }).join('')
+        }
+      </div>
+    `;
+  }
+
+  app.innerHTML = `
+    <div class="flex-1 flex items-center justify-center px-4 py-10">
+      <div class="w-full max-w-xl">
+        <div class="flex items-center justify-between gap-3 mb-4">
+          <div class="flex items-center gap-3">
+            ${brandedLogo('h-10')}
+            <div class="font-display text-[13px] tracking-[0.2em] uppercase text-muted">Tournament Manager</div>
+          </div>
+          ${themeToggleHtml()}
+        </div>
+        <h1 class="font-display text-4xl md:text-5xl font-800 mb-1">New tournament</h1>
+        <p class="text-muted text-sm mb-6">Set the format, the field, and the clock. Pairings and results are saved automatically.</p>
+
+        <div class="flex items-center gap-2 mb-6">
+          <button data-format-btn="roundrobin" class="flex-1 rounded-lg py-2.5 text-sm font-display tracking-wide uppercase focus-ring ${state.format === 'roundrobin' ? 'btn-gold' : 'btn-ghost'}">Round Robin</button>
+          <button data-format-btn="swiss" class="flex-1 rounded-lg py-2.5 text-sm font-display tracking-wide uppercase focus-ring ${state.format === 'swiss' ? 'btn-gold' : 'btn-ghost'}">Swiss</button>
+        </div>
+
+        <div class="card rounded-lg p-5 mb-5">
+          <label class="block text-xs uppercase tracking-wide text-muted mb-1.5">Tournament name (optional)</label>
+          <input type="text" id="tname" value="${state.name.replace(/"/g, '&quot;')}" placeholder="e.g. Saturday Training Camp"
+            class="focus-ring w-full rounded px-3 py-2 text-sm mb-5" />
+
+          <div class="grid ${state.format === 'roundrobin' ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} gap-4 mb-1">
+            ${state.format === 'roundrobin' ? `
+            <div>
+              <label class="block text-xs uppercase tracking-wide text-muted mb-1.5">Rounds</label>
+              <input type="number" id="tnumrounds" min="1" max="20" value="${state.numRounds}"
+                class="focus-ring w-full rounded px-3 py-2 text-sm font-mono" />
+            </div>` : ''}
+            <div>
+              <label class="block text-xs uppercase tracking-wide text-muted mb-1.5">${state.format === 'swiss' ? 'Swiss round time (minutes)' : 'Round time (minutes)'}</label>
+              <input type="number" id="troundtime" min="1" max="180" value="${state.roundTimeMinutes}"
+                class="focus-ring w-full rounded px-3 py-2 text-sm font-mono" />
+            </div>
+            ${state.format === 'swiss' ? `
+            <div>
+              <label class="block text-xs uppercase tracking-wide text-muted mb-1.5">Top cut round time (minutes)</label>
+              <input type="number" id="ttopcutroundtime" min="1" max="180" value="${state.topCutRoundTimeMinutes}"
+                class="focus-ring w-full rounded px-3 py-2 text-sm font-mono" />
+            </div>` : ''}
+          </div>
+        </div>
+
+        <div class="card rounded-lg p-5 mb-6">
+          <div class="flex items-center justify-between mb-3">
+            <label class="text-xs uppercase tracking-wide text-muted">Players — ${state.players.length}</label>
+            <button id="add-player" class="btn-ghost focus-ring rounded px-3 py-1.5 text-xs font-display tracking-wide">+ ADD PLAYER</button>
+          </div>
+          <div class="space-y-2" id="player-list">
+            ${playerRows || '<p class="text-muted text-sm py-3">No players yet — add at least 2 to begin.</p>'}
+          </div>
+        </div>
+
+        ${podsPreviewHtml}
+
+        <button id="begin-tournament" class="btn-gold focus-ring w-full rounded-lg py-3.5 text-base tracking-wide"
+          ${state.players.length < 2 ? 'disabled' : ''}>
+          BEGIN TOURNAMENT →
+        </button>
+      </div>
+    </div>
+  `;
+
+  document.querySelectorAll('[data-format-btn]').forEach(btn => {
+    btn.onclick = () => {
+      syncSetupInputs();
+      const newFormat = btn.getAttribute('data-format-btn');
+      if (newFormat === 'swiss' && state.roundTimeMinutes === 30) state.roundTimeMinutes = 50;
+      if (newFormat === 'roundrobin' && state.roundTimeMinutes === 50) state.roundTimeMinutes = 30;
+      state.format = newFormat;
+      saveState();
+      renderSetup();
+    };
+  });
+
+  wireThemeToggle();
+
+  document.getElementById('add-player').onclick = () => {
+    syncSetupInputs();
+    state.players.push({ id: uid(), name: '', dropRound: null, division: 'Master' });
+    saveState();
+    renderSetup();
+    const inputs = document.querySelectorAll('[data-player-input]');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  };
+
+  document.querySelectorAll('[data-remove-player]').forEach(btn => {
+    btn.onclick = () => {
+      syncSetupInputs();
+      const id = btn.getAttribute('data-remove-player');
+      state.players = state.players.filter(p => p.id !== id);
+      saveState();
+      renderSetup();
+    };
+  });
+
+  document.getElementById('begin-tournament').onclick = () => {
+    syncSetupInputs();
+    state.players = state.players.filter(p => p.name.trim().length > 0);
+    if (state.players.length < 2) return;
+
+    if (state.format === 'swiss') {
+      const computed = computePods(state.players);
+      state.pods = computed.map(pod => ({
+        key: pod.key, label: pod.label, divisions: pod.divisions, playerIds: pod.playerIds,
+        numRounds: state.podConfigs[pod.key]?.numRounds ?? suggestedRounds(pod.playerIds.length),
+        rounds: [],
+      }));
+    }
+
+    state.setupDone = true;
+    saveState();
+    render();
+  };
+
+  function syncSetupInputs() {
+    const tname = document.getElementById('tname');
+    const tnumrounds = document.getElementById('tnumrounds');
+    const troundtime = document.getElementById('troundtime');
+    const ttopcutroundtime = document.getElementById('ttopcutroundtime');
+    if (tname) state.name = tname.value;
+    if (tnumrounds) state.numRounds = Math.max(1, parseInt(tnumrounds.value) || 1);
+    if (troundtime) state.roundTimeMinutes = Math.max(1, parseInt(troundtime.value) || 1);
+    if (ttopcutroundtime) state.topCutRoundTimeMinutes = Math.max(1, parseInt(ttopcutroundtime.value) || 1);
+    document.querySelectorAll('[data-player-input]').forEach(inp => {
+      const id = inp.getAttribute('data-player-input');
+      const p = state.players.find(p => p.id === id);
+      if (p) p.name = inp.value;
+    });
+  }
+
+  ['tname', 'tnumrounds', 'troundtime', 'ttopcutroundtime'].forEach(id => {
+    const elm = document.getElementById(id);
+    if (elm) elm.addEventListener('input', syncSetupInputs);
+  });
+
+  document.querySelectorAll('[data-player-input]').forEach(inp => {
+    inp.addEventListener('input', () => {
+      const id = inp.getAttribute('data-player-input');
+      const p = state.players.find(p => p.id === id);
+      if (p) p.name = inp.value;
+      saveState();
+    });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('add-player').click();
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-player-division]').forEach(sel => {
+    sel.addEventListener('change', () => {
+      syncSetupInputs();
+      const id = sel.getAttribute('data-player-division');
+      const p = state.players.find(p => p.id === id);
+      if (p) p.division = sel.value;
+      saveState();
+      renderSetup();
+    });
+  });
+
+  document.querySelectorAll('[data-pod-rounds]').forEach(inp => {
+    inp.addEventListener('input', () => {
+      const key = inp.getAttribute('data-pod-rounds');
+      state.podConfigs[key] = state.podConfigs[key] || {};
+      state.podConfigs[key].numRounds = Math.max(1, parseInt(inp.value) || 1);
+      saveState();
+    });
+  });
+
+  document.querySelectorAll('[data-division-topcut]').forEach(sel => {
+    sel.addEventListener('change', () => {
+      const div = sel.getAttribute('data-division-topcut');
+      state.divisionConfigs[div] = state.divisionConfigs[div] || {};
+      state.divisionConfigs[div].topCutSize = parseInt(sel.value) || 0;
+      saveState();
+    });
+  });
+
+  const newPlayerList = document.getElementById('player-list');
+  if (newPlayerList) newPlayerList.scrollTop = playerListScrollTop;
+  window.scrollTo(0, scrollY);
+}
+
+/* =========================================================
+   ROUND ROBIN SCREENS (unchanged behavior)
+   ========================================================= */
+
+function renderBetweenRounds() {
+  const app = document.getElementById('app');
+  const roundsPlayed = getCompletedRounds().length;
+  const tournamentDone = roundsPlayed >= state.numRounds;
+
+  app.innerHTML = `
+    ${topBar(tournamentDone ? 'Final standings' : `Round ${roundsPlayed} complete`)}
+    <div class="flex-1 px-4 md:px-8 py-8 max-w-6xl mx-auto w-full">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="font-display text-xl uppercase tracking-wide text-[color:var(--ink)]">Standings</h2>
+        <div class="font-mono text-xs text-muted">Round ${roundsPlayed} / ${state.numRounds}</div>
+      </div>
+      ${standingsTable(computeStandings(), { highlightTop: true, showDropAction: !tournamentDone })}
+
+      <div class="mt-8">
+        ${tournamentDone
+          ? `<div class="card-raised rounded-lg p-6 text-center">
+               <div class="font-display text-2xl gold-text mb-1">🏆 Tournament complete</div>
+               <p class="text-muted text-sm">All ${state.numRounds} rounds have been played.</p>
+             </div>`
+          : `<button id="pair-next" class="btn-gold focus-ring w-full rounded-lg py-4 text-base tracking-wide">
+               PAIR NEXT ROUND →
+             </button>`
+        }
+      </div>
+    </div>
+  `;
+
+  wireTopBar();
+  const pairBtn = document.getElementById('pair-next');
+  if (pairBtn) pairBtn.onclick = () => pairNextRound();
+  document.querySelectorAll('[data-drop]').forEach(btn => {
+    btn.onclick = () => dropPlayer(btn.getAttribute('data-drop'));
+  });
+}
+
+function renderPairingScreen() {
+  const app = document.getElementById('app');
+  const round = state.rounds[state.rounds.length - 1];
+
+  const standings = computeStandings();
+  const byId = {};
+  standings.forEach(s => { byId[s.id] = s; });
+  const recordStr = (id) => {
+    const s = byId[id];
+    return s ? `${s.w}/${s.l}/${s.d} (${s.points})` : '0/0/0 (0)';
+  };
+
+  let tableNum = 0;
+  const rows = [];
+  round.pairings.forEach(m => {
+    if (m.bye) {
+      rows.push({ table: 'BYE', name: playerName(m.p1), record: recordStr(m.p1), oppName: 'BYE', oppRecord: '' });
+      return;
+    }
+    tableNum += 1;
+    rows.push({ table: tableNum, name: playerName(m.p1), record: recordStr(m.p1), oppName: playerName(m.p2), oppRecord: recordStr(m.p2) });
+    rows.push({ table: tableNum, name: playerName(m.p2), record: recordStr(m.p2), oppName: playerName(m.p1), oppRecord: recordStr(m.p1) });
+  });
+  rows.sort((a, b) => a.name.localeCompare(b.name));
+
+  const tableRows = rows.map(r => `
+    <tr class="border-b border-[var(--line)] last:border-0">
+      <td class="font-mono text-base gold-text py-2.5 pl-4 w-20">${r.table}</td>
+      <td class="py-2.5 text-base font-medium">${r.name}${r.record ? ` <span class="font-mono text-xs text-muted">(${r.record})</span>` : ''}</td>
+      <td class="font-display text-xs text-muted tracking-wide text-center py-2.5 w-12">vs.</td>
+      <td class="py-2.5 pr-4 text-base font-medium">${r.oppName}${r.oppRecord ? ` <span class="font-mono text-xs text-muted">(${r.oppRecord})</span>` : ''}</td>
+    </tr>
+  `).join('');
+
+  app.innerHTML = `
+    ${topBar(`Round ${round.roundNumber} — pairings`)}
+    <div class="flex-1 px-4 md:px-8 py-8 max-w-6xl mx-auto w-full">
+      <p class="text-muted text-sm mb-5">Announce the pairings below, then start the clock when everyone is seated.</p>
+      ${repairBannerHtml('repair-round', 'RE-PAIR ROUND')}
+      <div class="card rounded-lg overflow-x-auto mb-8">
+        <table class="w-full min-w-[560px]">
+          <thead>
+            <tr class="border-b border-[var(--line)] text-[11px] uppercase tracking-wide text-muted">
+              <th class="text-left py-2.5 pl-4">Table</th>
+              <th class="text-left py-2.5">Name</th>
+              <th class="py-2.5 w-12"></th>
+              <th class="text-left py-2.5 pr-4">Opponent</th>
+            </tr>
+          </thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </div>
+      ${correctionPanelHtml(editableCompletedRounds(state.rounds.filter(r => r.status === 'complete'), round.roundNumber), 'rr')}
+      ${dropPlayerPanelHtml(state.players.map(p => p.id))}
+      <button id="start-round" class="btn-gold focus-ring w-full rounded-lg py-4 text-base tracking-wide">
+        START ROUND — ${state.roundTimeMinutes} MIN →
+      </button>
+    </div>
+  `;
+
+  wireTopBar();
+  wireCorrectionButtons();
+  wireDropPlayerButtons();
+  document.getElementById('start-round').onclick = () => startCurrentRound();
+  const repairBtn = document.getElementById('repair-round');
+  if (repairBtn) repairBtn.onclick = () => repairRoundRobinRound();
+}
+
+let timerInterval = null;
+
+function renderActiveRound() {
+  const app = document.getElementById('app');
+  const round = state.rounds[state.rounds.length - 1];
+
+  const matchRows = round.pairings.filter(m => !m.bye).map((m, idx) => {
+    const btn = (val, label) => {
+      const active = m.result === val;
+      return `<button data-result="${m.id}:${val}"
+        class="focus-ring flex-1 rounded py-2.5 text-xs font-display tracking-wide uppercase transition
+        ${active ? 'btn-gold' : 'btn-ghost'}">${label}</button>`;
+    };
+    return `
+      <div class="card rounded-lg px-4 py-4">
+        <div class="flex items-center justify-between mb-3">
+          <div class="font-mono text-[11px] gold-text">TABLE ${idx + 1}</div>
+        </div>
+        <div class="flex items-center justify-between mb-3">
+          <div class="font-medium text-base">${playerName(m.p1)}</div>
+          <div class="font-display text-[11px] text-muted tracking-wide">VS</div>
+          <div class="font-medium text-base">${playerName(m.p2)}</div>
+        </div>
+        <div class="flex gap-2">
+          ${btn('p1', playerName(m.p1) + ' wins')}
+          ${btn('draw', 'Tie')}
+          ${btn('p2', playerName(m.p2) + ' wins')}
+        </div>
+      </div>`;
+  }).join('');
+
+  const byeNote = round.pairings.some(m => m.bye)
+    ? `<p class="text-center text-xs text-muted mb-4">${playerName(round.pairings.find(m => m.bye).p1)} has the bye this round.</p>`
+    : '';
+
+  const ready = allResultsIn(round);
+
+  app.innerHTML = `
+    ${topBar(`Round ${round.roundNumber} — in progress`)}
+    <div class="flex-1 px-4 md:px-8 py-8 max-w-6xl mx-auto w-full flex flex-col">
+      <div class="flex flex-col items-center justify-center" style="min-height: 70vh;">
+        <div id="timer-panel" class="timer-panel">
+          <div id="timer" class="font-mono font-bold timer-digits timer-glow tabular-nums leading-none"
+            style="font-size: clamp(6rem, 22vw, 18rem);">--:--</div>
+        </div>
+        <div class="font-display text-sm uppercase tracking-[0.25em] text-muted mt-4">Time remaining</div>
+      </div>
+      ${byeNote}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-8">${matchRows}</div>
+      <button id="finish-round" class="btn-gold focus-ring w-full rounded-lg py-4 text-base tracking-wide" ${ready ? '' : 'disabled'}>
+        ${ready ? 'FINISH ROUND — VIEW STANDINGS →' : 'WAITING ON RESULTS…'}
+      </button>
+    </div>
+  `;
+
+  wireTopBar();
+
+  document.querySelectorAll('[data-result]').forEach(btn => {
+    btn.onclick = () => {
+      const [pid, val] = btn.getAttribute('data-result').split(':');
+      setResult(pid, val);
+    };
+  });
+
+  const finishBtn = document.getElementById('finish-round');
+  if (finishBtn) finishBtn.onclick = () => { if (allResultsIn(round)) finishRound(); };
+
+  if (timerInterval) clearInterval(timerInterval);
+  updateTimerDisplay(round);
+  timerInterval = setInterval(() => updateTimerDisplay(round), 1000);
+}
+
+/* =========================================================
+   SWISS SCREENS
+   ========================================================= */
+
+function renderBracketPairingScreen() {
+  const app = document.getElementById('app');
+  const divs = bracketDivisionsInStatus('pairing');
+
+  const sections = divs.map(div => {
+    const bracket = state.brackets[div];
+    const round = bracket.rounds[bracket.rounds.length - 1];
+    const label = bracketRoundLabel(round.pairings.length);
+    let tableNum = 0;
+    const rows = round.pairings.map(m => {
+      if (m.bye) {
+        return `<div class="card rounded-lg px-4 py-3.5 flex items-center gap-4">
+          <div class="font-mono text-xs text-muted w-16 shrink-0">BYE</div>
+          <div class="font-medium text-base flex-1">${playerName(m.p1)}</div>
+          <div class="font-display text-xs uppercase tracking-wide gold-text">Advances</div>
+        </div>`;
+      }
+      tableNum += 1;
+      return `<div class="card rounded-lg px-4 py-3.5 flex items-center gap-4">
+        <div class="font-mono text-xs gold-text w-16 shrink-0">TABLE ${tableNum}</div>
+        <div class="font-medium text-base flex-1 text-right">${playerName(m.p1)}</div>
+        <div class="font-display text-xs text-muted tracking-wide">VS</div>
+        <div class="font-medium text-base flex-1">${playerName(m.p2)}</div>
+      </div>`;
+    }).join('');
+    return `
+      <div class="mb-8">
+        <div class="font-display text-lg uppercase tracking-wide text-[color:var(--ink)] mb-3">${div} — ${label}</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${rows}</div>
+      </div>
+    `;
+  }).join('');
+
+  app.innerHTML = `
+    ${topBar('Top Cut — pairings')}
+    <div class="flex-1 px-4 md:px-8 py-8 max-w-6xl mx-auto w-full">
+      <p class="text-muted text-sm mb-5">Announce the bracket below, then start the clock when everyone is seated.</p>
+      ${sections}
+      <button id="start-bracket-round" class="btn-gold focus-ring w-full rounded-lg py-4 text-base tracking-wide">
+        START ROUND — ${state.topCutRoundTimeMinutes} MIN →
+      </button>
+    </div>
+  `;
+
+  wireTopBar();
+  document.getElementById('start-bracket-round').onclick = () => startBracketRounds();
+}
+
+function renderBracketActiveScreen() {
+  const app = document.getElementById('app');
+  const divs = bracketDivisionsInStatus('active');
+  const refRound = state.brackets[divs[0]].rounds[state.brackets[divs[0]].rounds.length - 1];
+
+  const sections = divs.map(div => {
+    const bracket = state.brackets[div];
+    const round = bracket.rounds[bracket.rounds.length - 1];
+    const label = bracketRoundLabel(round.pairings.length);
+    const byeNote = round.pairings.some(m => m.bye)
+      ? `<p class="text-center text-xs text-muted mb-3">${playerName(round.pairings.find(m => m.bye).p1)} advances on a bye this round.</p>`
+      : '';
+    const matchRows = round.pairings.filter(m => !m.bye).map((m, idx) => {
+      const btn = (val, label2) => {
+        const active = m.result === val;
+        return `<button data-bracket-result="${div}::${m.id}::${val}"
+          class="focus-ring flex-1 rounded py-2.5 text-xs font-display tracking-wide uppercase transition
+          ${active ? 'btn-gold' : 'btn-ghost'}">${label2}</button>`;
+      };
+      return `
+        <div class="card rounded-lg px-4 py-4">
+          <div class="font-mono text-[11px] gold-text mb-3">TABLE ${idx + 1}</div>
+          <div class="flex items-center justify-between mb-3">
+            <div class="font-medium text-base">${playerName(m.p1)}</div>
+            <div class="font-display text-[11px] text-muted tracking-wide">VS</div>
+            <div class="font-medium text-base">${playerName(m.p2)}</div>
+          </div>
+          <div class="flex gap-2">
+            ${btn('p1', playerName(m.p1) + ' wins')}
+            ${btn('p2', playerName(m.p2) + ' wins')}
+          </div>
+        </div>`;
+    }).join('');
+    return `
+      <div class="mb-8">
+        <div class="font-display text-lg uppercase tracking-wide text-[color:var(--ink)] mb-3">${div} — ${label}</div>
+        ${byeNote}
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${matchRows}</div>
+      </div>
+    `;
+  }).join('');
+
+  const ready = divs.every(div => allBracketResultsIn(state.brackets[div].rounds[state.brackets[div].rounds.length - 1]));
+
+  app.innerHTML = `
+    ${topBar('Top Cut — in progress')}
+    <div class="flex-1 px-4 md:px-8 py-8 max-w-6xl mx-auto w-full flex flex-col">
+      <div class="flex flex-col items-center justify-center" style="min-height: 70vh;">
+        <div id="timer-panel" class="timer-panel">
+          <div id="timer" class="font-mono font-bold timer-digits timer-glow tabular-nums leading-none"
+            style="font-size: clamp(6rem, 22vw, 18rem);">--:--</div>
+        </div>
+        <div class="font-display text-sm uppercase tracking-[0.25em] text-muted mt-4">Time remaining</div>
+      </div>
+      ${sections}
+      <button id="finish-bracket-round" class="btn-gold focus-ring w-full rounded-lg py-4 text-base tracking-wide" ${ready ? '' : 'disabled'}>
+        ${ready ? 'FINISH ROUND — VIEW STANDINGS →' : 'WAITING ON RESULTS…'}
+      </button>
+    </div>
+  `;
+
+  wireTopBar();
+  document.querySelectorAll('[data-bracket-result]').forEach(btn => {
+    btn.onclick = () => {
+      const [div, pairingId, val] = btn.getAttribute('data-bracket-result').split('::');
+      setBracketResult(div, pairingId, val);
+    };
+  });
+  const finishBtn = document.getElementById('finish-bracket-round');
+  if (finishBtn) finishBtn.onclick = () => finishBracketRounds();
+
+  if (timerInterval) clearInterval(timerInterval);
+  updateTimerDisplay(refRound);
+  timerInterval = setInterval(() => updateTimerDisplay(refRound), 1000);
+}
+
+function renderSwissBetweenScreen() {
+  const app = document.getElementById('app');
+  const active = activePods();
+  const allDone = active.length === 0;
+  const maxRoundsPlayed = state.pods.reduce((max, pod) => Math.max(max, podCompletedRounds(pod).length), 0);
+  const tournamentFullyDecided = allDone && eligibleTopCutDivisions().every(div => {
+    const b = state.brackets[div];
+    return b && b.champion;
+  });
+
+  const sections = state.pods.map(pod => {
+    const podDone = podCompletedRounds(pod).length >= pod.numRounds;
+    const roundsPlayed = podCompletedRounds(pod).length;
+    const divisionsHtml = pod.divisions.map(div => {
+      const standings = divisionStandings(pod, div);
+      const topCutSize = state.divisionConfigs[div]?.topCutSize ?? suggestedTopCut(divisionPlayerCount(div));
+      const bracket = state.brackets[div];
+      const divisionFullyDecided = podDone && (topCutSize === 0 || (bracket && bracket.champion));
+
+      let bodyHtml;
+      let cutHtml = '';
+      if (divisionFullyDecided && topCutSize > 0) {
+        bodyHtml = finalStandingsWithTopCutHtml(div, bracket, standings);
+      } else {
+        bodyHtml = standingsTable(standings, { highlightTop: true, showDropAction: !podDone });
+        if (podDone && topCutSize > 0) {
+          if (!bracket) {
+            cutHtml = `<button data-pair-topcut="${div}" class="btn-gold focus-ring w-full rounded-lg py-3 text-sm tracking-wide mt-3">PAIR TOP ${topCutSize} CUT — ${div.toUpperCase()} →</button>`;
+          } else {
+            const round = bracket.rounds[bracket.rounds.length - 1];
+            if (round.status === 'complete') {
+              const nextLabel = bracketRoundLabel(round.pairings.length / 2);
+              cutHtml = `<button data-pair-next-bracket="${div}" class="btn-gold focus-ring w-full rounded-lg py-3 text-sm tracking-wide mt-3">PAIR ${nextLabel.toUpperCase()} — ${div.toUpperCase()} →</button>`;
+            }
+            // status === 'pairing' or 'active' is handled by the router, which
+            // shows the dedicated bracket screen instead of this standings view.
+          }
+        }
+      }
+
+      return `
+        <div class="mb-6">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-display text-lg uppercase tracking-wide text-[color:var(--ink)]">${div} Division${divisionFullyDecided ? ' — Final Standings' : ''}</h3>
+            <div class="font-mono text-xs text-muted">${roundsPlayed} / ${pod.numRounds} rounds</div>
+          </div>
+          ${bodyHtml}
+          ${cutHtml}
+        </div>
+      `;
+    }).join('');
+    return `
+      <div class="card-raised rounded-lg p-5 mb-6">
+        <div class="flex items-center justify-between mb-4">
+          <div class="font-display text-xl">${pod.label} Pod</div>
+          ${podDone ? '<div class="font-display text-xs uppercase tracking-wide gold-text">Swiss complete</div>' : ''}
+        </div>
+        ${divisionsHtml}
+      </div>
+    `;
+  }).join('');
+
+  app.innerHTML = `
+    ${topBar(tournamentFullyDecided ? 'Final standings' : (allDone ? 'Swiss complete' : `Round ${maxRoundsPlayed} complete`))}
+    <div class="flex-1 px-4 md:px-8 py-8 max-w-6xl mx-auto w-full">
+      ${sections}
+      <div class="mt-2">
+        ${!allDone ? `<button id="pair-next-swiss" class="btn-gold focus-ring w-full rounded-lg py-4 text-base tracking-wide">PAIR NEXT ROUND →</button>` : ''}
+      </div>
+    </div>
+  `;
+
+  wireTopBar();
+  const pairBtn = document.getElementById('pair-next-swiss');
+  if (pairBtn) pairBtn.onclick = () => pairNextSwissRound();
+  document.querySelectorAll('[data-drop]').forEach(btn => {
+    btn.onclick = () => dropPlayer(btn.getAttribute('data-drop'));
+  });
+  document.querySelectorAll('[data-pair-topcut]').forEach(btn => {
+    btn.onclick = () => startTopCut(btn.getAttribute('data-pair-topcut'));
+  });
+  document.querySelectorAll('[data-pair-next-bracket]').forEach(btn => {
+    btn.onclick = () => pairNextBracketRound(btn.getAttribute('data-pair-next-bracket'));
+  });
+}
+
+function renderSwissPairingScreen() {
+  const app = document.getElementById('app');
+  const pods = activePods();
+
+  const podSections = pods.map(pod => {
+    const round = currentPodRound(pod);
+    const standings = computePodStandings(pod);
+    const byId = {};
+    standings.forEach(s => { byId[s.id] = s; });
+    const recordStr = id => { const s = byId[id]; return s ? `${s.w}/${s.l}/${s.d} (${s.points})` : '0/0/0 (0)'; };
+
+    let tableNum = 0;
+    const rows = [];
+    round.pairings.forEach(m => {
+      if (m.bye) { rows.push({ table: 'BYE', name: playerName(m.p1), record: recordStr(m.p1), oppName: 'BYE', oppRecord: '' }); return; }
+      tableNum += 1;
+      rows.push({ table: tableNum, name: playerName(m.p1), record: recordStr(m.p1), oppName: playerName(m.p2), oppRecord: recordStr(m.p2) });
+      rows.push({ table: tableNum, name: playerName(m.p2), record: recordStr(m.p2), oppName: playerName(m.p1), oppRecord: recordStr(m.p1) });
+    });
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+
+    const tableRows = rows.map(r => `
+      <tr class="border-b border-[var(--line)] last:border-0">
+        <td class="font-mono text-base gold-text py-2.5 pl-4 w-20">${r.table}</td>
+        <td class="py-2.5 text-base font-medium">${r.name}${r.record ? ` <span class="font-mono text-xs text-muted">(${r.record})</span>` : ''}</td>
+        <td class="font-display text-xs text-muted tracking-wide text-center py-2.5 w-12">vs.</td>
+        <td class="py-2.5 pr-4 text-base font-medium">${r.oppName}${r.oppRecord ? ` <span class="font-mono text-xs text-muted">(${r.oppRecord})</span>` : ''}</td>
+      </tr>
+    `).join('');
+
+    return `
+      <div class="mb-8">
+        <div class="font-display text-lg uppercase tracking-wide text-[color:var(--ink)] mb-3">${pod.label} — Round ${round.roundNumber}</div>
+        <div class="card rounded-lg overflow-x-auto mb-4">
+          <table class="w-full min-w-[560px]">
+            <thead>
+              <tr class="border-b border-[var(--line)] text-[11px] uppercase tracking-wide text-muted">
+                <th class="text-left py-2.5 pl-4">Table</th>
+                <th class="text-left py-2.5">Name</th>
+                <th class="py-2.5 w-12"></th>
+                <th class="text-left py-2.5 pr-4">Opponent</th>
+              </tr>
+            </thead>
+            <tbody>${tableRows}</tbody>
+          </table>
+        </div>
+        ${correctionPanelHtml(editableCompletedRounds(podCompletedRounds(pod), round.roundNumber), pod.key)}
+        ${dropPlayerPanelHtml(pod.playerIds)}
+      </div>
+    `;
+  }).join('');
+
+  app.innerHTML = `
+    ${topBar(`Round ${pods[0] ? currentPodRound(pods[0]).roundNumber : ''} — pairings`)}
+    <div class="flex-1 px-4 md:px-8 py-8 max-w-6xl mx-auto w-full">
+      <p class="text-muted text-sm mb-5">Announce the pairings below, then start the clock when everyone is seated.</p>
+      ${repairBannerHtml('repair-swiss-round', 'RE-PAIR ALL PODS')}
+      ${podSections}
+      <button id="start-round" class="btn-gold focus-ring w-full rounded-lg py-4 text-base tracking-wide">
+        START ROUND — ${state.roundTimeMinutes} MIN →
+      </button>
+    </div>
+  `;
+
+  wireTopBar();
+  wireCorrectionButtons();
+  wireDropPlayerButtons();
+  document.getElementById('start-round').onclick = () => startSwissRound();
+  const repairBtn = document.getElementById('repair-swiss-round');
+  if (repairBtn) repairBtn.onclick = () => repairSwissRound();
+}
+
+function renderSwissActiveScreen() {
+  const app = document.getElementById('app');
+  const pods = activePods();
+  const refRound = currentPodRound(pods[0]);
+
+  const podSections = pods.map(pod => {
+    const round = currentPodRound(pod);
+    const matchRows = round.pairings.filter(m => !m.bye).map((m, idx) => {
+      const btn = (val, label) => {
+        const isActive = m.result === val;
+        return `<button data-swiss-result="${pod.key}::${m.id}::${val}"
+          class="focus-ring flex-1 rounded py-2.5 text-xs font-display tracking-wide uppercase transition
+          ${isActive ? 'btn-gold' : 'btn-ghost'}">${label}</button>`;
+      };
+      return `
+        <div class="card rounded-lg px-4 py-4">
+          <div class="flex items-center justify-between mb-3">
+            <div class="font-mono text-[11px] gold-text">TABLE ${idx + 1}</div>
+          </div>
+          <div class="flex items-center justify-between mb-3">
+            <div class="font-medium text-base">${playerName(m.p1)}</div>
+            <div class="font-display text-[11px] text-muted tracking-wide">VS</div>
+            <div class="font-medium text-base">${playerName(m.p2)}</div>
+          </div>
+          <div class="flex gap-2">
+            ${btn('p1', playerName(m.p1) + ' wins')}
+            ${btn('draw', 'Tie')}
+            ${btn('p2', playerName(m.p2) + ' wins')}
+          </div>
+        </div>`;
+    }).join('');
+    const byeNote = round.pairings.some(m => m.bye)
+      ? `<p class="text-center text-xs text-muted mb-3">${playerName(round.pairings.find(m => m.bye).p1)} has the bye this round.</p>`
+      : '';
+    return `
+      <div class="mb-8">
+        <div class="font-display text-lg uppercase tracking-wide text-[color:var(--ink)] mb-3">${pod.label} — Round ${round.roundNumber}</div>
+        ${byeNote}
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${matchRows}</div>
+      </div>
+    `;
+  }).join('');
+
+  const ready = allSwissRoundsReady();
+
+  app.innerHTML = `
+    ${topBar(`Round ${refRound.roundNumber} — in progress`)}
+    <div class="flex-1 px-4 md:px-8 py-8 max-w-6xl mx-auto w-full flex flex-col">
+      <div class="flex flex-col items-center justify-center" style="min-height: 70vh;">
+        <div id="timer-panel" class="timer-panel">
+          <div id="timer" class="font-mono font-bold timer-digits timer-glow tabular-nums leading-none"
+            style="font-size: clamp(6rem, 22vw, 18rem);">--:--</div>
+        </div>
+        <div class="font-display text-sm uppercase tracking-[0.25em] text-muted mt-4">Time remaining</div>
+      </div>
+      ${podSections}
+      <button id="finish-round" class="btn-gold focus-ring w-full rounded-lg py-4 text-base tracking-wide" ${ready ? '' : 'disabled'}>
+        ${ready ? 'FINISH ROUND — VIEW STANDINGS →' : 'WAITING ON RESULTS…'}
+      </button>
+    </div>
+  `;
+
+  wireTopBar();
+  document.querySelectorAll('[data-swiss-result]').forEach(btn => {
+    btn.onclick = () => {
+      const [podKey, pairingId, val] = btn.getAttribute('data-swiss-result').split('::');
+      setSwissResult(podKey, pairingId, val);
+    };
+  });
+  const finishBtn = document.getElementById('finish-round');
+  if (finishBtn) finishBtn.onclick = () => { if (allSwissRoundsReady()) finishSwissRound(); };
+
+  if (timerInterval) clearInterval(timerInterval);
+  updateTimerDisplay(refRound);
+  timerInterval = setInterval(() => updateTimerDisplay(refRound), 1000);
+}
+
+/* =========================================================
+   ROUTER
+   ========================================================= */
+
+function render() {
+  applyTheme();
+  if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+
+  if (!state.setupDone) { renderSetup(); return; }
+
+  if (state.format === 'swiss') {
+    const phase = swissPhase();
+    if (phase === 'pairing') { renderSwissPairingScreen(); return; }
+    if (phase === 'active') { renderSwissActiveScreen(); return; }
+    const bracketPhase = getBracketPhase();
+    if (bracketPhase === 'pairing') { renderBracketPairingScreen(); return; }
+    if (bracketPhase === 'active') { renderBracketActiveScreen(); return; }
+    renderSwissBetweenScreen();
+    return;
+  }
+
+  const round = state.rounds[state.rounds.length - 1];
+  if (!round || round.status === 'complete') {
+    renderBetweenRounds();
+  } else if (round.status === 'pairing') {
+    renderPairingScreen();
+  } else if (round.status === 'active') {
+    renderActiveRound();
+  }
+}
+
+render();
+</script>
+</body>
+</html>
